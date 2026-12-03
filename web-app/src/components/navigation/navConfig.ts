@@ -40,7 +40,7 @@ export const SIDEBAR_NAV_GROUPS: NavGroup[] = [
   {
     title: 'AI & Study Tools',
     items: [
-      { label: 'AI Tutor', to: '/ai-tutor', icon: Bot, badge: 'RAG' },
+      { label: 'AI Tutor', to: '/ai-tutor', icon: Bot },
       { label: 'Mistake Vault', to: '/mistake-vault', icon: RotateCcw },
       { label: 'Flashcards', to: '/flashcards', icon: Layers },
       { label: 'BrainMap', to: '/brainmap', icon: Network },

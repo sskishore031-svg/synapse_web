@@ -12,6 +12,8 @@ import {
 } from '../../components/ui';
 import { toolsService } from '../../services';
 import { ApiError } from '../../services/apiClient';
+import { useToast } from '../../hooks/useToast';
+import { triggerTestStudyNotification } from '../../utils/notifications';
 
 interface NotificationItem {
   id: number;
@@ -36,6 +38,7 @@ function loadLocalReadIds(): number[] {
 }
 
 export function NotificationsPage() {
+  const { showToast } = useToast();
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const [localReadIds, setLocalReadIds] = useState<number[]>(loadLocalReadIds);
@@ -111,7 +114,15 @@ export function NotificationsPage() {
             {unreadCount} unread update{unreadCount === 1 ? '' : 's'} from your SYNAPSE study activity.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="primary"
+            size="sm"
+            leftIcon={<Bell className="h-3.5 w-3.5" />}
+            onClick={() => triggerTestStudyNotification('25-min', showToast)}
+          >
+            Send Test Notification
+          </Button>
           {unreadCount > 0 && (
             <Button
               variant="secondary"

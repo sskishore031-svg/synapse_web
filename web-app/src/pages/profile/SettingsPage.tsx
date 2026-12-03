@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Bell, Globe, Moon, RefreshCw, Save, Sun } from 'lucide-react';
+import { Bell, Globe, Moon, RefreshCw, Save, Sun, Volume2 } from 'lucide-react';
+import { triggerTestStudyNotification } from '../../utils/notifications';
 import {
   Badge,
   Button,
@@ -19,9 +20,11 @@ export function SettingsPage() {
   const { theme, setTheme } = useTheme();
   const { showToast } = useToast();
 
-  const [studyGoal, setStudyGoal] = useState('');
+  const [studyGoal, setStudyGoal] = useState('25 min / day');
   const [preferredLanguage, setPreferredLanguage] = useState('English');
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
+  const [soundEnabled, setSoundEnabled] = useState(() => localStorage.getItem('synapse_sound_enabled') !== 'false');
+  const [reminderTime, setReminderTime] = useState(() => localStorage.getItem('synapse_reminder_time') || '19:00');
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -213,12 +216,53 @@ export function SettingsPage() {
                   </p>
                 </div>
               </div>
-              <input
-                type="checkbox"
-                checked={notificationsEnabled}
-                onChange={(e) => setNotificationsEnabled(e.target.checked)}
-                className="h-4 w-4 accent-[#FF5500]"
-                aria-label="Enable study notifications"
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => triggerTestStudyNotification(studyGoal || '25-min', showToast)}
+                >
+                  Test Notification
+                </Button>
+                <input
+                  type="checkbox"
+                  checked={notificationsEnabled}
+                  onChange={(e) => setNotificationsEnabled(e.target.checked)}
+                  className="h-4 w-4 accent-[#FF5500]"
+                  aria-label="Enable study notifications"
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+                <div className="flex items-center gap-2.5">
+                  <Volume2 className="h-4 w-4 text-[#FF5500]" />
+                  <div>
+                    <p className="text-sm font-medium text-[var(--text-primary)]">Sound &amp; TTS Voice</p>
+                    <p className="text-xs text-[var(--text-secondary)]">Audio feedback for quizzes &amp; tutor</p>
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={soundEnabled}
+                  onChange={(e) => {
+                    setSoundEnabled(e.target.checked);
+                    localStorage.setItem('synapse_sound_enabled', String(e.target.checked));
+                  }}
+                  className="h-4 w-4 accent-[#FF5500]"
+                  aria-label="Toggle sound effects"
+                />
+              </div>
+              <Input
+                label="Daily Reminder Time"
+                type="time"
+                value={reminderTime}
+                onChange={(e) => {
+                  setReminderTime(e.target.value);
+                  localStorage.setItem('synapse_reminder_time', e.target.value);
+                }}
               />
             </div>
 

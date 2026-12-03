@@ -2,11 +2,16 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEv
 import { Link } from 'react-router-dom';
 import {
   Award,
-  BarChart3,
+  Bell,
+  Bookmark,
   Camera,
+  Download,
+  Flame,
+  Info,
   LogOut,
   Save,
   Settings,
+  Target,
   Trash2,
   User as UserIcon,
 } from 'lucide-react';
@@ -20,13 +25,15 @@ import {
   CardTitle,
   CardSkeleton,
   ConfirmDialog,
+  Dialog,
   Input,
 } from '../../components/ui';
 import { useAuth } from '../../hooks/useAuth';
 import { useToast } from '../../hooks/useToast';
-import { profileService } from '../../services';
+import { profileService, toolsService } from '../../services';
 import { ApiError } from '../../services/apiClient';
 import { resolveMediaUrl } from '../../utils/media';
+import { triggerTestStudyNotification } from '../../utils/notifications';
 
 interface ProfileFormState {
   name: string;
@@ -59,6 +66,9 @@ export function ProfilePage() {
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [confirmRemovePhotoOpen, setConfirmRemovePhotoOpen] = useState(false);
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
+  const [streakLabel, setStreakLabel] = useState('1 Day Streak');
   const [errorMsg, setErrorMsg] = useState('');
 
   const loadProfile = useCallback(async () => {
@@ -86,9 +96,11 @@ export function ProfilePage() {
           phone,
           course,
           bio,
-          study_goal: studyGoal,
+          study_goal: studyGoal || '25 min / day',
           avatar_url: avatarUrl,
         });
+        setNotificationsEnabled(u.notifications_enabled !== 0 && u.notifications_enabled !== false);
+        if (u.user_streak) setStreakLabel(String(u.user_streak));
         updateLocalUser({
           name,
           phone,
@@ -261,9 +273,14 @@ export function ProfilePage() {
                 {form.name || 'SYNAPSE Student'}
               </h3>
               <p className="text-xs text-[var(--text-secondary)]">{form.email}</p>
-              <Badge variant="accent" className="mt-2">
-                {form.course || 'Placement Track'}
-              </Badge>
+              <div className="mt-2 flex flex-wrap justify-center gap-1.5">
+                <Badge variant="accent">
+                  {form.course || 'Placement Track'}
+                </Badge>
+                <Badge variant="amber">
+                  <Flame className="h-3 w-3" /> {streakLabel}
+                </Badge>
+              </div>
 
               <input
                 ref={fileInputRef}
@@ -300,19 +317,10 @@ export function ProfilePage() {
 
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm">Quick Shortcuts</CardTitle>
+              <CardTitle className="text-sm">Your Learning Space</CardTitle>
+              <CardDescription>Synced with your SYNAPSE mobile workspace</CardDescription>
             </CardHeader>
             <CardContent className="space-y-2">
-              <Link
-                to="/analytics"
-                className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-sm text-[var(--text-primary)] transition hover:border-[#FF5500]/45"
-              >
-                <span className="flex items-center gap-2">
-                  <BarChart3 className="h-4 w-4 text-[#FF5500]" />
-                  Study Analytics
-                </span>
-                <span className="text-xs text-[var(--text-muted)]">View</span>
-              </Link>
               <Link
                 to="/achievements"
                 className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-sm text-[var(--text-primary)] transition hover:border-[#FF5500]/45"
@@ -321,18 +329,114 @@ export function ProfilePage() {
                   <Award className="h-4 w-4 text-amber-400" />
                   Achievements
                 </span>
-                <span className="text-xs text-[var(--text-muted)]">Badges</span>
+                <span className="text-xs text-[var(--text-muted)]">6 milestones</span>
               </Link>
+
+              <div className="rounded-lg border border-[var(--border-subtle)] px-3 py-2.5 space-y-2">
+                <div className="flex items-center justify-between text-sm text-[var(--text-primary)]">
+                  <span className="flex items-center gap-2">
+                    <Target className="h-4 w-4 text-[#FF5500]" />
+                    Study Goals
+                  </span>
+                  <span className="text-xs font-semibold text-[#FF8C00]">
+                    {form.study_goal || '25 min / day'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {['15 min / day', '25 min / day', '45 min / day', '60 min / day'].map((goal) => (
+                    <button
+                      key={goal}
+                      type="button"
+                      onClick={async () => {
+                        setForm((p) => ({ ...p, study_goal: goal }));
+                        await toolsService.updateSettings({ study_goal: goal }).catch(() => null);
+                        showToast({ title: 'Study Goal Updated', description: goal, variant: 'success' });
+                      }}
+                      className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                        form.study_goal === goal
+                          ? 'bg-[#FF5500] text-white'
+                          : 'bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {goal.replace(' / day', '')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <Link
+                to="/notes?filter=saved"
+                className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-sm text-[var(--text-primary)] transition hover:border-[#FF5500]/45"
+              >
+                <span className="flex items-center gap-2">
+                  <Bookmark className="h-4 w-4 text-[#FF8C00]" />
+                  Saved Notes
+                </span>
+                <span className="text-xs text-[var(--text-muted)]">View</span>
+              </Link>
+
+              <Link
+                to="/notes?filter=downloaded"
+                className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-sm text-[var(--text-primary)] transition hover:border-[#FF5500]/45"
+              >
+                <span className="flex items-center gap-2">
+                  <Download className="h-4 w-4 text-emerald-400" />
+                  Downloaded Notes
+                </span>
+                <span className="text-xs text-[var(--text-muted)]">Offline</span>
+              </Link>
+
+              <div className="rounded-lg border border-[var(--border-subtle)] px-3 py-2.5 space-y-2">
+                <div className="flex items-center justify-between text-sm text-[var(--text-primary)]">
+                  <span className="flex items-center gap-2">
+                    <Bell className="h-4 w-4 text-[#FF5500]" />
+                    Notifications
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={notificationsEnabled}
+                    onChange={async (e) => {
+                      const next = e.target.checked;
+                      setNotificationsEnabled(next);
+                      await toolsService.updateSettings({ notifications_enabled: next }).catch(() => null);
+                    }}
+                    className="h-4 w-4 accent-[#FF5500]"
+                    aria-label="Toggle notifications"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="w-full"
+                  onClick={() => triggerTestStudyNotification(form.study_goal || '25-min', showToast)}
+                >
+                  Send Test Notification
+                </Button>
+              </div>
+
               <Link
                 to="/settings"
                 className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-sm text-[var(--text-primary)] transition hover:border-[#FF5500]/45"
               >
                 <span className="flex items-center gap-2">
                   <Settings className="h-4 w-4 text-emerald-400" />
-                  App Settings
+                  Settings
                 </span>
                 <span className="text-xs text-[var(--text-muted)]">Configure</span>
               </Link>
+
+              <button
+                type="button"
+                onClick={() => setAboutOpen(true)}
+                className="flex w-full items-center justify-between rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-left text-sm text-[var(--text-primary)] transition hover:border-[#FF5500]/45"
+              >
+                <span className="flex items-center gap-2">
+                  <Info className="h-4 w-4 text-[var(--text-secondary)]" />
+                  About Synapse AI
+                </span>
+                <span className="text-xs text-[var(--text-muted)]">v1.0</span>
+              </button>
             </CardContent>
           </Card>
         </div>
@@ -443,6 +547,25 @@ export function ProfilePage() {
         confirmLabel="Sign Out"
         variant="danger"
       />
+
+      <Dialog
+        open={aboutOpen}
+        onClose={() => setAboutOpen(false)}
+        title="About SYNAPSE AI"
+        description="Cross-Platform Placement & Micro-Learning Companion"
+      >
+        <div className="space-y-3 text-sm text-[var(--text-secondary)]">
+          <p>
+            <strong className="text-[var(--text-primary)]">Version:</strong> SYNAPSE Web v1.0 (synced with Android)
+          </p>
+          <p>
+            <strong className="text-[var(--text-primary)]">Architecture:</strong> React + TypeScript + Vite Web Client &amp; Kotlin Jetpack Compose Android App, unified by a PHP/MySQL backend and local Python LLM server.
+          </p>
+          <p className="text-xs text-[var(--text-muted)]">
+            Zero external paid AI keys—designed for fast, reliable campus placement preparation.
+          </p>
+        </div>
+      </Dialog>
     </div>
   );
 }

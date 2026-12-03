@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Bookmark,
   Download,
@@ -53,9 +54,13 @@ const FILTER_TABS: { key: NoteFilter; label: string }[] = [
 
 export function NotesPage() {
   const { showToast } = useToast();
+  const [searchParams] = useSearchParams();
+  const initialFilter = (searchParams.get('filter') as NoteFilter) || 'all';
 
   const [notes, setNotes] = useState<BackendNote[]>([]);
-  const [filter, setFilter] = useState<NoteFilter>('all');
+  const [filter, setFilter] = useState<NoteFilter>(
+    ['all', 'subject', 'common', 'saved', 'downloaded'].includes(initialFilter) ? initialFilter : 'all'
+  );
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounce(search, 300);
   const [isLoading, setIsLoading] = useState(true);
