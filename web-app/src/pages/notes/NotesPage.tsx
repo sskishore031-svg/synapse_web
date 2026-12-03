@@ -1,0 +1,376 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import {
+  Bookmark,
+  Download,
+  Edit3,
+  FileText,
+  Plus,
+  Search,
+  Trash2,
+} from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  CardSkeleton,
+  ConfirmDialog,
+  Dialog,
+  EmptyState,
+  Input,
+  Textarea,
+} from '../../components/ui';
+import { useToast } from '../../hooks/useToast';
+import { useDebounce } from '../../hooks/useDebounce';
+import { notesService } from '../../services';
+import { ApiError } from '../../services/apiClient';
+
+type NoteFilter = 'all' | 'subject' | 'common' | 'saved' | 'downloaded';
+
+interface BackendNote {
+  id: number;
+  subject_id?: string | number;
+  subject_name?: string;
+  title?: string;
+  chapter_title?: string;
+  content?: string;
+  note_content?: string;
+  is_saved?: boolean | number;
+  is_downloaded?: boolean | number;
+  created_at?: string;
+}
+
+const FILTER_TABS: { key: NoteFilter; label: string }[] = [
+  { key: 'all', label: 'All Notes' },
+  { key: 'subject', label: 'Subject' },
+  { key: 'common', label: 'Common' },
+  { key: 'saved', label: 'Saved' },
+  { key: 'downloaded', label: 'Downloaded' },
+];
+
+export function NotesPage() {
+  const { showToast } = useToast();
+
+  const [notes, setNotes] = useState<BackendNote[]>([]);
+  const [filter, setFilter] = useState<NoteFilter>('all');
+  const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 300);
+  const [isLoading, setIsLoading] = useState(true);
+
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingNote, setEditingNote] = useState<BackendNote | null>(null);
+  const [formTitle, setFormTitle] = useState('');
+  const [formSubjectId, setFormSubjectId] = useState('101');
+  const [formContent, setFormContent] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+
+  const [deleteTargetId, setDeleteTargetId] = useState<number | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const loadNotes = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const res = await notesService.getNotesList({
+        type: filter,
+        search: debouncedSearch.trim() || undefined,
+      });
+      setNotes(Array.isArray(res?.notes) ? res.notes : []);
+    } catch (err) {
+      showToast({
+        title: 'Could not load notes',
+        description: err instanceof ApiError ? err.message : 'Try again.',
+        variant: 'error',
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  }, [filter, debouncedSearch, showToast]);
+
+  useEffect(() => {
+    loadNotes();
+  }, [loadNotes]);
+
+  const openCreateModal = () => {
+    setEditingNote(null);
+    setFormTitle('');
+    setFormSubjectId('101');
+    setFormContent('');
+    setEditorOpen(true);
+  };
+
+  const openEditModal = (note: BackendNote) => {
+    setEditingNote(note);
+    setFormTitle(note.title || note.chapter_title || '');
+    setFormSubjectId(String(note.subject_id || '101'));
+    setFormContent(note.content || note.note_content || '');
+    setEditorOpen(true);
+  };
+
+  const handleSaveNote = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!formTitle.trim() || !formContent.trim()) {
+      showToast({ title: 'Title and content are required', variant: 'warning' });
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      if (editingNote) {
+        await notesService.updateNote({
+          note_id: editingNote.id,
+          chapter_title: formTitle.trim(),
+          note_content: formContent.trim(),
+        });
+        showToast({ title: 'Note Updated', variant: 'success' });
+      } else {
+        await notesService.createNote({
+          subject_id: formSubjectId,
+          chapter_title: formTitle.trim(),
+          note_content: formContent.trim(),
+        });
+        showToast({ title: 'Note Created', variant: 'success' });
+      }
+      setEditorOpen(false);
+      await loadNotes();
+    } catch (err) {
+      showToast({
+        title: 'Save failed',
+        description: err instanceof ApiError ? err.message : 'Could not save note.',
+        variant: 'error',
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleDeleteNote = async () => {
+    if (!deleteTargetId) return;
+    setIsDeleting(true);
+    try {
+      await notesService.deleteNote(deleteTargetId);
+      setNotes((prev) => prev.filter((n) => n.id !== deleteTargetId));
+      setDeleteTargetId(null);
+      showToast({ title: 'Note Deleted', variant: 'info' });
+    } catch (err) {
+      showToast({
+        title: 'Delete failed',
+        description: err instanceof ApiError ? err.message : 'Try again.',
+        variant: 'error',
+      });
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleToggleSave = async (note: BackendNote) => {
+    try {
+      await notesService.toggleSave(note.id);
+      setNotes((prev) =>
+        prev.map((n) => (n.id === note.id ? { ...n, is_saved: !Boolean(n.is_saved) } : n))
+      );
+    } catch (err) {
+      showToast({
+        title: 'Update failed',
+        description: err instanceof ApiError ? err.message : 'Try again.',
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleDownloadNote = async (note: BackendNote) => {
+    const title = note.title || note.chapter_title || `note_${note.id}`;
+    const content = note.content || note.note_content || '';
+    const blob = new Blob([`${title}\n\n${content}`], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${title.replace(/[^a-z0-9_-]+/gi, '_')}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+
+    try {
+      await notesService.toggleDownload(note.id);
+      setNotes((prev) =>
+        prev.map((n) => (n.id === note.id ? { ...n, is_downloaded: true } : n))
+      );
+    } catch {
+      // local file already downloaded
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
+            Study Notes
+          </h2>
+          <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
+            Create, edit, bookmark, and export Markdown study notes synced with MySQL.
+          </p>
+        </div>
+        <Button size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={openCreateModal}>
+          New Note
+        </Button>
+      </div>
+
+      {/* Filters & Search */}
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <div className="flex flex-wrap gap-1.5">
+          {FILTER_TABS.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setFilter(tab.key)}
+              className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
+                filter === tab.key
+                  ? 'bg-[#FF5500] text-white'
+                  : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <div className="w-full md:w-72">
+          <Input
+            placeholder="Search notes..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            leftIcon={<Search className="h-4 w-4" />}
+          />
+        </div>
+      </div>
+
+      {isLoading ? (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <CardSkeleton />
+          <CardSkeleton />
+          <CardSkeleton />
+        </div>
+      ) : notes.length === 0 ? (
+        <EmptyState
+          icon={<FileText className="h-6 w-6" />}
+          title="No Notes Found"
+          description="Create your first study note or adjust your search/filter."
+          action={
+            <Button size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={openCreateModal}>
+              Create Note
+            </Button>
+          }
+        />
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {notes.map((note) => {
+            const title = note.title || note.chapter_title || 'Untitled Note';
+            const body = note.content || note.note_content || '';
+            const saved = Boolean(note.is_saved);
+            return (
+              <Card key={note.id} className="flex flex-col justify-between">
+                <CardHeader>
+                  <div className="flex items-start justify-between gap-2">
+                    <Badge variant="accent">{note.subject_name || `Subject ${note.subject_id || 'General'}`}</Badge>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleSave(note)}
+                        aria-label="Toggle bookmark"
+                        className={`rounded-lg p-1.5 ${
+                          saved ? 'text-[#FFAA00]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <Bookmark className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadNote(note)}
+                        aria-label="Download note"
+                        className="rounded-lg p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        <Download className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <CardTitle className="mt-2 line-clamp-1">{title}</CardTitle>
+                  <CardDescription className="line-clamp-3 whitespace-pre-wrap">{body}</CardDescription>
+                </CardHeader>
+                <CardContent className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-3">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    leftIcon={<Edit3 className="h-3.5 w-3.5" />}
+                    onClick={() => openEditModal(note)}
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-rose-400 hover:text-rose-300"
+                    leftIcon={<Trash2 className="h-3.5 w-3.5" />}
+                    onClick={() => setDeleteTargetId(note.id)}
+                  >
+                    Delete
+                  </Button>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      <Dialog
+        open={editorOpen}
+        onClose={() => setEditorOpen(false)}
+        title={editingNote ? 'Edit Study Note' : 'Create Study Note'}
+        maxWidth="lg"
+      >
+        <form onSubmit={handleSaveNote} className="space-y-4">
+          <Input
+            label="Note Title"
+            placeholder="e.g., Python Decorators & Generators"
+            value={formTitle}
+            onChange={(e) => setFormTitle(e.target.value)}
+          />
+          {!editingNote && (
+            <Input
+              label="Subject ID"
+              placeholder="e.g., 101 (Python), 102 (SQL), 103 (AI), 104 (Aptitude)"
+              value={formSubjectId}
+              onChange={(e) => setFormSubjectId(e.target.value)}
+            />
+          )}
+          <Textarea
+            label="Note Content (Markdown supported)"
+            rows={6}
+            placeholder="Write key definitions, formulas, or code snippets..."
+            value={formContent}
+            onChange={(e) => setFormContent(e.target.value)}
+          />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setEditorOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" isLoading={isSaving}>
+              {editingNote ? 'Update Note' : 'Save Note'}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+
+      <ConfirmDialog
+        open={deleteTargetId !== null}
+        onClose={() => setDeleteTargetId(null)}
+        onConfirm={handleDeleteNote}
+        title="Delete Note?"
+        description="This note will be permanently removed from your account."
+        confirmLabel="Delete"
+        variant="danger"
+        isLoading={isDeleting}
+      />
+    </div>
+  );
+}
