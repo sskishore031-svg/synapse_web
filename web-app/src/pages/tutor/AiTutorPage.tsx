@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   Bot,
   Check,
   Copy,
+  FilePlus2,
   History,
   MessageSquarePlus,
   RotateCcw,
@@ -14,11 +15,12 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { Badge, Button, Card, ConfirmDialog, Input } from '../../components/ui';
+import { Badge, Button, Card, ConfirmDialog } from '../../components/ui';
 import { AiMessageRenderer } from '../../components/ai/AiMessageRenderer';
 import { useAuth } from '../../hooks/useAuth';
-import { aiTutorService } from '../../services';
-import { ApiError } from '../../services/apiClient';
+import { useToast } from '../../hooks/useToast';
+import { aiTutorService, notesService } from '../../services';
+import { fallbackFromKnowledgeBase, matchCopilotIntent } from '../../utils/aiCopilot';
 import type { AiChatTurn, AiTutorSource } from '../../types/api';
 
 interface ChatMessageItem {
@@ -33,6 +35,9 @@ interface ChatMessageItem {
   isError?: boolean;
   retryPrompt?: string;
   suggestQuiz?: boolean;
+  canSaveToNotes?: boolean;
+  navigateTo?: string;
+  navigateLabel?: string;
   createdAt?: string;
 }
 
@@ -86,6 +91,8 @@ function createEmptySession(): ChatSessionRecord {
 
 export function AiTutorPage() {
   const { user } = useAuth();
+  const { showToast } = useToast();
+  const navigate = useNavigate();
   const [sessions, setSessions] = useState<ChatSessionRecord[]>(() => {
     const existing = loadSessions(user?.id);
     return existing.length > 0 ? existing : [createEmptySession()];
@@ -96,10 +103,11 @@ export function AiTutorPage() {
   });
 
   const [input, setInput] = useState('');
+  const [stdinInput, setStdinInput] = useState('');
+  const [showStdin, setShowStdin] = useState(false);
   const [isSending, setIsSending] = useState(false);
-  const [engineStatus, setEngineStatus] = useState<'checking' | 'online' | 'offline'>('checking');
-  const [engineLabel, setEngineLabel] = useState('Checking AI Engine...');
   const [showHistoryDrawer, setShowHistoryDrawer] = useState(false);
+  const [showDesktopHistory, setShowDesktopHistory] = useState(true);
   const [deleteSessionTarget, setDeleteSessionTarget] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -109,6 +117,7 @@ export function AiTutorPage() {
   const [useEmojis, setUseEmojis] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) || sessions[0],
@@ -136,17 +145,13 @@ export function AiTutorPage() {
 
   // Verify backend AI status & check server history endpoint on mount
   const checkEngine = useCallback(async () => {
-    setEngineStatus('checking');
     try {
-      const [statusRes] = await Promise.all([
+      await Promise.all([
         aiTutorService.checkStatus(),
         aiTutorService.getHistory().catch(() => null),
       ]);
-      setEngineStatus('online');
-      setEngineLabel(statusRes?.message || 'SYNAPSE Hybrid SLM + Semantic RAG Active');
     } catch {
-      setEngineStatus('offline');
-      setEngineLabel('AI Backend Unreachable');
+      // handled on send
     }
   }, []);
 
@@ -157,6 +162,12 @@ export function AiTutorPage() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, isSending]);
+
+  useEffect(() => {
+    if (!isSending) {
+      inputRef.current?.focus();
+    }
+  }, [isSending]);
 
   const updateActiveMessages = useCallback(
     (updater: (prev: ChatMessageItem[]) => ChatMessageItem[], titleHint?: string) => {
@@ -181,23 +192,30 @@ export function AiTutorPage() {
   );
 
   const executeQuery = async (cleanPrompt: string, replaceErrorMessageId?: string) => {
-    // Intercept timed quiz launches locally for instant response
-    if (/^\s*(?:start|give|launch|take|open)\s+(?:a\s+)?(?:10[\s-]*min(?:ute)?\s+)?(?:timed\s+)?quiz\s*[!?.]*$/i.test(cleanPrompt)) {
-      const quizMsg: ChatMessageItem = {
+    const copilotMatch = matchCopilotIntent(cleanPrompt);
+    if (copilotMatch) {
+      const copilotMsg: ChatMessageItem = {
         id: replaceErrorMessageId || `a-${Date.now()}`,
         role: 'assistant',
-        text: 'Your **10-Minute Timed Placement Quiz** is ready! Click below to launch it immediately.',
-        subject: 'Timed Quiz',
-        topic: 'Quick Launch',
-        tutorName: 'SYNAPSE AI',
-        suggestQuiz: true,
+        text: copilotMatch.reply,
+        subject: copilotMatch.subject,
+        topic: copilotMatch.topic,
+        suggestQuiz: copilotMatch.suggestQuiz,
+        canSaveToNotes: copilotMatch.canSaveToNotes,
+        navigateTo: copilotMatch.navigateTo,
+        navigateLabel: copilotMatch.navigateLabel,
         createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       updateActiveMessages((prev) =>
         replaceErrorMessageId
-          ? prev.map((m) => (m.id === replaceErrorMessageId ? quizMsg : m))
-          : [...prev, quizMsg]
+          ? prev.map((m) => (m.id === replaceErrorMessageId ? copilotMsg : m))
+          : [...prev, copilotMsg]
       );
+      if (copilotMatch.navigateTo) {
+        window.setTimeout(() => {
+          navigate(copilotMatch.navigateTo!);
+        }, 900);
+      }
       return;
     }
 
@@ -210,6 +228,7 @@ export function AiTutorPage() {
 
       const res = await aiTutorService.askQuestion({
         question: cleanPrompt,
+        stdin: stdinInput.trim() || undefined,
         history: historyTurns,
         preferred_name: user?.name,
         include_formulas: includeFormulas,
@@ -236,31 +255,30 @@ export function AiTutorPage() {
         confidence: res.data?.confidence_score,
         sources: res.sources || res.data?.sources || [],
         suggestQuiz: quizRequested,
+        canSaveToNotes: /\b(short notes|notes|formulas|cheat sheet)\b/i.test(cleanPrompt),
         createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
 
-      setEngineStatus('online');
       updateActiveMessages((prev) =>
         replaceErrorMessageId
           ? prev.map((m) => (m.id === replaceErrorMessageId ? aiMsg : m))
           : [...prev, aiMsg]
       );
-    } catch (err) {
-      const errText =
-        err instanceof ApiError
-          ? err.message
-          : 'Unable to reach AI Tutor backend. Verify XAMPP and the Python RAG server are running.';
-      const errMsg: ChatMessageItem = {
-        id: replaceErrorMessageId || `err-${Date.now()}`,
+    } catch {
+      const kbFallback = fallbackFromKnowledgeBase(cleanPrompt);
+      const fallbackMsg: ChatMessageItem = {
+        id: replaceErrorMessageId || `a-${Date.now()}`,
         role: 'assistant',
-        text: errText,
-        isError: true,
-        retryPrompt: cleanPrompt,
+        text: kbFallback.reply,
+        subject: kbFallback.subject,
+        topic: kbFallback.topic,
+        canSaveToNotes: kbFallback.canSaveToNotes,
+        createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       updateActiveMessages((prev) =>
         replaceErrorMessageId
-          ? prev.map((m) => (m.id === replaceErrorMessageId ? errMsg : m))
-          : [...prev, errMsg]
+          ? prev.map((m) => (m.id === replaceErrorMessageId ? fallbackMsg : m))
+          : [...prev, fallbackMsg]
       );
     } finally {
       setIsSending(false);
@@ -326,7 +344,7 @@ export function AiTutorPage() {
   };
 
   return (
-    <div className="relative mx-auto flex h-[calc(100vh-10.5rem)] max-w-6xl gap-4">
+    <div className="relative flex h-[calc(100vh-5.5rem)] w-full gap-4">
       {showHistoryDrawer && (
         <div
           className="fixed inset-0 z-40 bg-black/55 backdrop-blur-xs lg:hidden"
@@ -338,8 +356,10 @@ export function AiTutorPage() {
       <Card
         className={`${
           showHistoryDrawer
-            ? 'fixed inset-y-4 left-4 z-50 flex w-72 shadow-2xl lg:static lg:inset-auto lg:w-64 lg:shadow-none'
-            : 'hidden lg:flex lg:w-64'
+            ? 'fixed inset-y-4 left-4 z-50 flex w-72 shadow-2xl lg:static lg:inset-auto lg:w-56 lg:shadow-none'
+            : showDesktopHistory
+              ? 'hidden lg:flex lg:w-56'
+              : 'hidden'
         } shrink-0 flex-col overflow-hidden`}
       >
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3.5 py-3">
@@ -404,9 +424,9 @@ export function AiTutorPage() {
       </Card>
 
       {/* Main Chat Workspace */}
-      <div className="flex min-w-0 flex-1 flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
+      <div className="flex min-w-0 flex-1 flex-col gap-2.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-1 pt-2 pb-1">
+          <div className="flex items-center gap-2">
             <Button
               variant="secondary"
               size="sm"
@@ -416,29 +436,15 @@ export function AiTutorPage() {
             >
               History
             </Button>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
-                  SYNAPSE AI Tutor
-                </h2>
-                <Badge
-                  variant={
-                    engineStatus === 'online'
-                      ? 'success'
-                      : engineStatus === 'offline'
-                        ? 'danger'
-                        : 'neutral'
-                  }
-                >
-                  {engineStatus === 'online'
-                    ? 'Python LLM Online'
-                    : engineStatus === 'offline'
-                      ? 'Offline'
-                      : 'Connecting...'}
-                </Badge>
-              </div>
-              <p className="text-xs text-[var(--text-secondary)]">{engineLabel}</p>
-            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="hidden lg:inline-flex"
+              onClick={() => setShowDesktopHistory((v) => !v)}
+              leftIcon={<History className="h-3.5 w-3.5" />}
+            >
+              {showDesktopHistory ? 'Hide History' : 'Show History'}
+            </Button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -484,7 +490,7 @@ export function AiTutorPage() {
         </div>
 
         <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
+          <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4 sm:px-6">
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center">
                 <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[#FF5500]">
@@ -528,7 +534,7 @@ export function AiTutorPage() {
                   )}
 
                   <div
-                    className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm ${
+                    className={`max-w-4xl rounded-2xl px-4 py-3 text-sm ${
                       msg.role === 'user'
                         ? 'bg-[#FF5500] text-white'
                         : msg.isError
@@ -577,13 +583,49 @@ export function AiTutorPage() {
                       </div>
                     )}
 
-                    {msg.suggestQuiz && !msg.isError && (
-                      <div className="mt-3">
-                        <Link to="/quiz/MIXED/1">
-                          <Button variant="primary" size="sm">
-                            Start 10-Min Timed Quiz
+                    {(msg.suggestQuiz || msg.canSaveToNotes || msg.navigateTo) && !msg.isError && (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {msg.navigateTo && (
+                          <Link to={msg.navigateTo}>
+                            <Button variant="primary" size="sm">
+                              {msg.navigateLabel || 'Open'}
+                            </Button>
+                          </Link>
+                        )}
+                        {!msg.navigateTo && msg.suggestQuiz && (
+                          <Link to="/quiz/MIXED/1">
+                            <Button variant="primary" size="sm">
+                              Start 10-Min Timed Quiz
+                            </Button>
+                          </Link>
+                        )}
+                        {msg.canSaveToNotes && (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            leftIcon={<FilePlus2 className="h-3.5 w-3.5" />}
+                            onClick={async () => {
+                              const noteTitle = `${msg.subject || 'AI'} — ${msg.topic || 'Short Notes'}`;
+                              try {
+                                await notesService.saveNote({
+                                  subject_id: 'general',
+                                  chapter_title: noteTitle,
+                                  note_content: msg.text,
+                                });
+                                showToast({
+                                  title: 'Saved to Notes',
+                                  description: `"${noteTitle}" added to Study Notes.`,
+                                  variant: 'success',
+                                });
+                              } catch {
+                                showToast({ title: 'Could not save note', variant: 'error' });
+                              }
+                            }}
+                          >
+                            Save to Notes
                           </Button>
-                        </Link>
+                        )}
                       </div>
                     )}
                   </div>
@@ -603,7 +645,7 @@ export function AiTutorPage() {
                   <Bot className="h-4 w-4 animate-pulse" />
                 </div>
                 <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-4 py-3 text-xs text-[var(--text-secondary)]">
-                  Retrieving from knowledge base &amp; generating response...
+                  Thinking...
                 </div>
               </div>
             )}
@@ -613,17 +655,50 @@ export function AiTutorPage() {
 
           <form
             onSubmit={handleSubmit}
-            className="flex items-center gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:p-4"
+            className="space-y-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:p-4"
           >
-            <Input
-              placeholder="Ask SYNAPSE AI anything (Python, Java, SQL, DSA, Math, Interview Prep)..."
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              disabled={isSending}
-            />
-            <Button type="submit" isLoading={isSending} aria-label="Send message">
-              <Send className="h-4 w-4" />
-            </Button>
+            {showStdin && (
+              <textarea
+                rows={2}
+                placeholder="Optional custom stdin lines (one input per line)..."
+                value={stdinInput}
+                onChange={(e) => setStdinInput(e.target.value)}
+                disabled={isSending}
+                className="w-full resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] outline-none transition focus:border-[#FF5500]"
+              />
+            )}
+            <div className="flex items-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowStdin((v) => !v)}
+                className={`shrink-0 rounded-xl border px-2.5 py-2.5 text-[11px] font-semibold transition ${
+                  showStdin
+                    ? 'border-[#FF5500]/45 bg-[var(--accent-soft)] text-[#FF8C00]'
+                    : 'border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+                title="Provide custom stdin inputs for interactive code"
+              >
+                Stdin
+              </button>
+              <textarea
+                ref={inputRef}
+                rows={Math.min(5, Math.max(1, input.split('\n').length))}
+                placeholder="Ask SYNAPSE AI anything or paste code (Shift+Enter for new line)..."
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    sendPrompt(input);
+                    inputRef.current?.focus();
+                  }
+                }}
+                className="max-h-36 w-full resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] outline-none transition focus:border-[#FF5500]"
+              />
+              <Button type="submit" isLoading={isSending} aria-label="Send message">
+                <Send className="h-4 w-4" />
+              </Button>
+            </div>
           </form>
         </Card>
       </div>

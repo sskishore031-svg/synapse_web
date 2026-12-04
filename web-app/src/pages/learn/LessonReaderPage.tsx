@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -20,6 +20,8 @@ import {
   CardHeader,
   CardTitle,
   CardSkeleton,
+  Dialog,
+  Input,
 } from '../../components/ui';
 import { AiMessageRenderer } from '../../components/ai/AiMessageRenderer';
 import { getFallbackLesson, type LessonData } from '../../data/lessonNotes';
@@ -37,6 +39,9 @@ export function LessonReaderPage() {
   const [isBookmarked, setIsBookmarked] = useState(false);
   const [isCompleting, setIsCompleting] = useState(false);
   const [isSavingNote, setIsSavingNote] = useState(false);
+  const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const [customNoteTitle, setCustomNoteTitle] = useState('');
+  const [noteTitleError, setNoteTitleError] = useState('');
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, string>>({});
 
   const loadLesson = useCallback(async () => {
@@ -110,12 +115,8 @@ export function LessonReaderPage() {
     }
   };
 
-  const handleSaveToNotes = async () => {
-    if (!chapterId) return;
-    const actualTitle = (chapterTitle || lesson?.title || '').trim();
-    if (!actualTitle) return;
-
-    const noteBody = [
+  const buildLessonNoteBody = () =>
+    [
       lesson?.summary ? `**Summary:** ${lesson.summary}` : '',
       lesson?.part1 || '',
       lesson?.part2 ? `### ${lesson.part2_title || 'Key Takeaways'}\n${lesson.part2}` : '',
@@ -124,17 +125,47 @@ export function LessonReaderPage() {
       .filter(Boolean)
       .join('\n\n');
 
+  const buildPlainPreview = () => {
+    const raw = buildLessonNoteBody() || lesson?.summary || 'Full lesson study notes';
+    return raw
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/#{1,6}\s*/g, '')
+      .replace(/\*\*/g, '')
+      .replace(/`/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  };
+
+  const openSaveToNotesModal = () => {
+    const defaultTitle = (chapterTitle || lesson?.title || `Lesson ${chapterId}`).trim();
+    setCustomNoteTitle(defaultTitle);
+    setNoteTitleError('');
+    setSaveModalOpen(true);
+  };
+
+  const handleSaveToNotes = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!chapterId) return;
+    const cleanTitle = customNoteTitle.trim();
+    if (!cleanTitle) {
+      setNoteTitleError('Please enter a note title.');
+      return;
+    }
+
+    const noteBody = buildLessonNoteBody();
+
     setIsSavingNote(true);
     try {
       await notesService.saveNote({
         subject_id: subjectId || lesson?.subject_id || '101',
         chapter_id: Number(chapterId),
-        chapter_title: actualTitle,
-        note_content: noteBody || actualTitle,
+        chapter_title: cleanTitle,
+        note_content: noteBody || cleanTitle,
       });
+      setSaveModalOpen(false);
       showToast({
         title: 'Saved to Notes',
-        description: `"${actualTitle}" is now in your Study Notes.`,
+        description: `"${cleanTitle}" is now in your Study Notes.`,
         variant: 'success',
       });
     } catch (err) {
@@ -182,9 +213,8 @@ export function LessonReaderPage() {
           <Button
             variant="outline"
             size="sm"
-            isLoading={isSavingNote}
             leftIcon={<FilePlus2 className="h-3.5 w-3.5" />}
-            onClick={handleSaveToNotes}
+            onClick={openSaveToNotesModal}
           >
             Save to Notes
           </Button>
@@ -356,6 +386,50 @@ export function LessonReaderPage() {
           </CardContent>
         </Card>
       )}
+
+      <Dialog
+        open={saveModalOpen}
+        onClose={() => setSaveModalOpen(false)}
+        title="Save Lesson to Notes"
+        description="Customize the note title before saving to your Study Notes."
+      >
+        <form onSubmit={handleSaveToNotes} className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="amber">{lesson?.subject_name || `Subject ${subjectId}`}</Badge>
+            <Badge variant="neutral">Chapter {chapterId}</Badge>
+          </div>
+
+          <Input
+            label="Note Title"
+            value={customNoteTitle}
+            onChange={(e) => {
+              setCustomNoteTitle(e.target.value);
+              if (noteTitleError) setNoteTitleError('');
+            }}
+            placeholder="Enter a custom note title..."
+            error={noteTitleError}
+            required
+          />
+
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] p-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Note Content Preview
+            </p>
+            <p className="mt-1 line-clamp-3 overflow-hidden text-xs leading-relaxed text-[var(--text-secondary)]">
+              {buildPlainPreview()}
+            </p>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button type="button" variant="ghost" onClick={() => setSaveModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" isLoading={isSavingNote} leftIcon={<FilePlus2 className="h-4 w-4" />}>
+              Save Note
+            </Button>
+          </div>
+        </form>
+      </Dialog>
     </div>
   );
 }

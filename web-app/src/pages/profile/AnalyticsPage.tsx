@@ -11,7 +11,7 @@ import {
   CardSkeleton,
   StatCard,
 } from '../../components/ui';
-import { toolsService } from '../../services';
+import { learnService, toolsService } from '../../services';
 import { ApiError } from '../../services/apiClient';
 import type { AnalyticsData } from '../../types/api';
 
@@ -31,8 +31,32 @@ export function AnalyticsPage() {
     setIsLoading(true);
     setErrorMsg('');
     try {
-      const res = await toolsService.getAnalytics(timeFilter);
-      setData((res?.data || res) as AnalyticsData);
+      const [res, unifiedRes] = await Promise.all([
+        toolsService.getAnalytics(timeFilter),
+        learnService.getUnifiedProgress().catch(() => null),
+      ]);
+      const aData = ((res?.data || res) || {}) as AnalyticsData;
+      const weeklyMins = Array.isArray(unifiedRes?.weekly_minutes)
+        ? (unifiedRes.weekly_minutes as number[]).map((n) => Number(n || 0))
+        : null;
+      if (weeklyMins) {
+        const remoteSum = (aData.chartMinutes || []).reduce((acc, v) => acc + Number(v || 0), 0);
+        const unifiedSum = weeklyMins.reduce((acc, v) => acc + v, 0);
+        if (unifiedSum > remoteSum) {
+          aData.chartMinutes = weeklyMins;
+          const hrs = Math.floor(unifiedSum / 60);
+          const mins = unifiedSum % 60;
+          aData.formattedStudyTime = hrs > 0 ? `${hrs}h ${mins}m` : `${unifiedSum}m`;
+          aData.averageDailyTime = `${Math.round(unifiedSum / 7)}m`;
+          const fullDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+          const maxVal = Math.max(...weeklyMins);
+          const maxIdx = weeklyMins.indexOf(maxVal);
+          if (maxVal > 0 && maxIdx >= 0) {
+            aData.mostProductiveDay = fullDays[maxIdx];
+          }
+        }
+      }
+      setData(aData);
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : 'Unable to load analytics.');
     } finally {

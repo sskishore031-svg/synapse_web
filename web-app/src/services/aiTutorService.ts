@@ -3,6 +3,7 @@ import type { AiChatTurn, AiTutorResponse } from '../types/api';
 
 export interface AskTutorPayload {
   question: string;
+  stdin?: string;
   history?: AiChatTurn[];
   preferred_name?: string;
   include_formulas?: boolean;
@@ -33,7 +34,7 @@ export const aiTutorService = {
         user_id: user.user_id,
         email: user.email,
       },
-      { params: user }
+      { params: user, timeout: 45000 }
     );
     return data;
   },

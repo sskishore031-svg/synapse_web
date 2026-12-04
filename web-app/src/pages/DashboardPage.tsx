@@ -41,6 +41,7 @@ import {
 } from '../components/ui';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
+import { LESSON_NOTES_BY_CHAPTER } from '../data/lessonNotes';
 import { homeService, learnService, toolsService } from '../services';
 import { ApiError } from '../services/apiClient';
 import type {
@@ -111,6 +112,14 @@ export function DashboardPage() {
           });
         }
 
+        if (Array.isArray(unifiedRes?.weekly_minutes)) {
+          const remoteSum = (aData?.chartMinutes || []).reduce((acc, v) => acc + Number(v || 0), 0);
+          const unifiedSum = (unifiedRes.weekly_minutes as number[]).reduce((acc, v) => acc + Number(v || 0), 0);
+          if (unifiedSum > remoteSum) {
+            aData.chartMinutes = unifiedRes.weekly_minutes as number[];
+          }
+        }
+
         setHomeData(hData);
         setAnalytics(aData);
         setTasks(Array.isArray(planRes?.tasks) ? planRes.tasks : []);
@@ -128,6 +137,9 @@ export function DashboardPage() {
 
   useEffect(() => {
     loadDashboard(false);
+    const onFocus = () => loadDashboard(true);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   }, [loadDashboard]);
 
   const handleAddTask = async (e: FormEvent) => {
@@ -378,8 +390,11 @@ export function DashboardPage() {
               <div>
                 <CardTitle>Weekly Study Activity</CardTitle>
                 <CardDescription>
-                  Total this week: {analytics?.formattedStudyTime || '0m'} · Avg:{' '}
-                  {analytics?.averageDailyTime || '0m'}
+                  {(() => {
+                    const totalWeek = chartMinutes.reduce((a, b) => a + Number(b || 0), 0);
+                    const avgWeek = Math.round(totalWeek / Math.max(chartMinutes.length, 7));
+                    return `Total this week: ${totalWeek}m · Avg: ${avgWeek}m`;
+                  })()}
                 </CardDescription>
               </div>
               <Link to="/analytics" className="text-xs font-semibold text-[#FF8C00] hover:text-[#FF5500]">
@@ -442,10 +457,26 @@ export function DashboardPage() {
                       const dateLabel = attempt.completedAt
                         ? new Date(attempt.completedAt).toLocaleDateString()
                         : 'Recent';
+                      const subjectNames: Record<string, string> = {
+                        '101': 'Python & Coding Logic',
+                        '102': 'SQL & Database Management',
+                        '103': 'AI & Modern Tech Concepts',
+                        '104': 'Aptitude & Interview Prep',
+                        '105': 'Data Structures & Algorithms',
+                        '106': 'Java & OOPs Mastery',
+                        '107': 'OS & Computer Networks',
+                        '108': 'Android & App Architecture',
+                      };
+                      const chapterMeta = LESSON_NOTES_BY_CHAPTER[Number(attempt.chapterId)];
+                      const subjectLabel =
+                        chapterMeta?.subject_name ||
+                        subjectNames[String(attempt.subjectId)] ||
+                        attempt.subjectId;
+                      const chapterLabel = chapterMeta?.title || `Chapter ${attempt.chapterId}`;
                       return (
                         <TableRow key={attempt.id}>
-                          <TableCell className="font-semibold uppercase">{attempt.subjectId}</TableCell>
-                          <TableCell>Chapter {attempt.chapterId}</TableCell>
+                          <TableCell className="font-semibold">{subjectLabel}</TableCell>
+                          <TableCell>{chapterLabel}</TableCell>
                           <TableCell>
                             <Badge variant={pct >= 70 ? 'success' : pct >= 40 ? 'warning' : 'danger'}>
                               {attempt.score} / {attempt.totalQuestions} ({pct}%)

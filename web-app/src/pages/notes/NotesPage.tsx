@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import {
   Bookmark,
@@ -24,6 +25,7 @@ import {
   Input,
   Textarea,
 } from '../../components/ui';
+import { AiMessageRenderer } from '../../components/ai/AiMessageRenderer';
 import { useToast } from '../../hooks/useToast';
 import { useDebounce } from '../../hooks/useDebounce';
 import { notesService } from '../../services';
@@ -74,6 +76,7 @@ export function NotesPage() {
 
   const [deleteTargetId, setDeleteTargetId] = useState<number | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [viewingNote, setViewingNote] = useState<BackendNote | null>(null);
 
   const loadNotes = useCallback(async () => {
     setIsLoading(true);
@@ -274,11 +277,16 @@ export function NotesPage() {
             const body = note.content || note.note_content || '';
             const saved = Boolean(note.is_saved);
             return (
-              <Card key={note.id} className="flex flex-col justify-between">
+              <Card
+                key={note.id}
+                interactive
+                onClick={() => setViewingNote(note)}
+                className="flex cursor-pointer flex-col justify-between"
+              >
                 <CardHeader>
                   <div className="flex items-start justify-between gap-2">
                     <Badge variant="accent">{note.subject_name || `Subject ${note.subject_id || 'General'}`}</Badge>
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                       <button
                         type="button"
                         onClick={() => handleToggleSave(note)}
@@ -299,10 +307,27 @@ export function NotesPage() {
                       </button>
                     </div>
                   </div>
-                  <CardTitle className="mt-2 line-clamp-1">{title}</CardTitle>
-                  <CardDescription className="line-clamp-3 whitespace-pre-wrap">{body}</CardDescription>
+                  <button
+                    type="button"
+                    onClick={() => setViewingNote(note)}
+                    className="mt-2 block w-full cursor-pointer text-left"
+                  >
+                    <CardTitle className="line-clamp-1 hover:text-[#FF8C00]">{title}</CardTitle>
+                    <CardDescription className="mt-1 line-clamp-2">
+                      {body
+                        .replace(/```[\s\S]*?```/g, ' ')
+                        .replace(/#{1,6}\s*/g, '')
+                        .replace(/\*\*/g, '')
+                        .replace(/`/g, '')
+                        .replace(/\s+/g, ' ')
+                        .trim()}
+                    </CardDescription>
+                  </button>
                 </CardHeader>
-                <CardContent className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-3">
+                <CardContent
+                  className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-3"
+                  onClick={(e) => e.stopPropagation()}
+                >
                   <Button
                     variant="ghost"
                     size="sm"
@@ -359,7 +384,11 @@ export function NotesPage() {
             <Button type="button" variant="ghost" onClick={() => setEditorOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" isLoading={isSaving}>
+            <Button
+              type="submit"
+              isLoading={isSaving}
+              disabled={!formTitle.trim() || !formContent.trim()}
+            >
               {editingNote ? 'Update Note' : 'Save Note'}
             </Button>
           </div>
@@ -376,6 +405,70 @@ export function NotesPage() {
         variant="danger"
         isLoading={isDeleting}
       />
+
+      {viewingNote &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+            onClick={() => setViewingNote(null)}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="animate-modal-pop w-full max-w-2xl rounded-2xl border border-[#FF5500]/30 bg-[var(--bg-surface)]/95 p-6 shadow-[0_25px_70px_-15px_rgba(249,115,22,0.28)] backdrop-blur-xl"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border-subtle)] pb-4">
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="accent">
+                      {viewingNote.subject_name || `Subject ${viewingNote.subject_id || 'General'}`}
+                    </Badge>
+                    {viewingNote.created_at && (
+                      <span className="text-xs text-[var(--text-muted)]">{viewingNote.created_at}</span>
+                    )}
+                  </div>
+                  <h2 className="text-lg font-bold text-[var(--text-primary)]">
+                    {viewingNote.title || viewingNote.chapter_title || 'Study Note'}
+                  </h2>
+                </div>
+              </div>
+
+              <div className="mt-4 max-h-[60vh] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] p-4">
+                <AiMessageRenderer content={viewingNote.content || viewingNote.note_content || ''} />
+              </div>
+
+              <div className="mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<Download className="h-3.5 w-3.5" />}
+                  onClick={() => handleDownloadNote(viewingNote)}
+                >
+                  Download .md
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  leftIcon={<Edit3 className="h-3.5 w-3.5" />}
+                  onClick={() => {
+                    const n = viewingNote;
+                    setViewingNote(null);
+                    openEditModal(n);
+                  }}
+                >
+                  Edit
+                </Button>
+                <Button type="button" size="sm" onClick={() => setViewingNote(null)}>
+                  Close
+                </Button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
